@@ -1,0 +1,233 @@
+-- LocalScript (cliente) – coloque em StarterPlayerScripts ou StarterGui/ScreenGui
+-- Ajuste os caminhos se necessário.
+
+-- ===== CONFIGURAÇÃO RÁPIDA =====
+local BURST_COUNT = 5        -- quantas chamadas por consumidor (aumente para vender mais rápido)
+local BURST_DELAY = 0.05     -- intervalo entre chamadas
+local ARG_MODE = "nameTable" -- "nameTable" (seu exemplo), "nameString", ou "instance"
+local DEBUG = true           -- imprime no console F9
+
+-- ===== SERVIÇOS =====
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+
+-- ===== CAMINHOS =====
+local consumersFolder = workspace:WaitForChild("Consumers"):WaitForChild("Models")
+local remote = ReplicatedStorage
+    :WaitForChild("Remotes")
+    :WaitForChild("Server")
+    :WaitForChild("Consumer")
+
+-- ===== ESTADO =====
+local running = true
+local processed = {}           -- set de instâncias já processadas
+local connections = {}
+local processedCount = 0
+
+-- ===== GUI SIMPLES (arrastável + X) =====
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "ConsumersRunnerGUI"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = player:WaitForChild("PlayerGui")
+
+local frame = Instance.new("Frame")
+frame.Name = "Main"
+frame.Size = UDim2.new(0, 340, 0, 150)
+frame.Position = UDim2.new(0, 40, 0, 80)
+frame.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+frame.BorderSizePixel = 0
+frame.Parent = screenGui
+
+local titleBar = Instance.new("Frame")
+titleBar.Name = "TitleBar"
+titleBar.Size = UDim2.new(1, 0, 0, 28)
+titleBar.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+titleBar.BorderSizePixel = 0
+titleBar.Parent = frame
+
+local title = Instance.new("TextLabel")
+title.Name = "Title"
+title.BackgroundTransparency = 1
+title.Size = UDim2.new(1, -40, 1, 0)
+title.Position = UDim2.new(0, 10, 0, 0)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.TextColor3 = Color3.fromRGB(235, 235, 235)
+title.Text = "Consumers Runner"
+title.Parent = titleBar
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Name = "Close"
+closeBtn.Size = UDim2.new(0, 28, 0, 22)
+closeBtn.Position = UDim2.new(1, -34, 0.5, -11)
+closeBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
+closeBtn.AutoButtonColor = true
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 14
+closeBtn.Parent = titleBar
+
+local body = Instance.new("Frame")
+body.Name = "Body"
+body.Size = UDim2.new(1, -20, 1, -38)
+body.Position = UDim2.new(0, 10, 0, 34)
+body.BackgroundTransparency = 1
+body.Parent = frame
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Name = "Status"
+statusLabel.BackgroundTransparency = 1
+statusLabel.Size = UDim2.new(1, 0, 0, 20)
+statusLabel.Position = UDim2.new(0, 0, 0, 0)
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 13
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+statusLabel.Text = "Status: rodando..."
+statusLabel.Parent = body
+
+local countLabel = Instance.new("TextLabel")
+countLabel.Name = "Count"
+countLabel.BackgroundTransparency = 1
+countLabel.Size = UDim2.new(1, 0, 0, 20)
+countLabel.Position = UDim2.new(0, 0, 0, 22)
+countLabel.Font = Enum.Font.Gotham
+countLabel.TextSize = 13
+countLabel.TextXAlignment = Enum.TextXAlignment.Left
+countLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+countLabel.Text = "Consumers processados: 0"
+countLabel.Parent = body
+
+local lastLabel = Instance.new("TextLabel")
+lastLabel.Name = "Last"
+lastLabel.BackgroundTransparency = 1
+lastLabel.Size = UDim2.new(1, 0, 0, 20)
+lastLabel.Position = UDim2.new(0, 0, 0, 44)
+lastLabel.Font = Enum.Font.Gotham
+lastLabel.TextSize = 13
+lastLabel.TextXAlignment = Enum.TextXAlignment.Left
+lastLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+lastLabel.Text = "Último: —"
+lastLabel.Parent = body
+
+-- Drag da janela
+do
+    local dragging = false
+    local dragStart
+    local startPos
+
+    local function update(input)
+        local delta = input.Position - dragStart
+        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+
+    titleBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+
+    titleBar.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            if dragging then update(input) end
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            update(input)
+        end
+    end)
+end
+
+-- Monta os argumentos conforme o modo escolhido
+local function buildArgs(consumerInstance)
+    local name = consumerInstance and consumerInstance.Name or nil
+    if ARG_MODE == "nameString" then
+        return { "AtShop", name }
+    elseif ARG_MODE == "instance" then
+        return { "AtShop", consumerInstance }
+    else -- "nameTable" = seu formato original
+        return { "AtShop", { [1] = name } }
+    end
+end
+
+-- Dispara várias vezes (burst) para acelerar a venda
+local function burstFire(consumerInstance)
+    local args = buildArgs(consumerInstance)
+    for i = 1, BURST_COUNT do
+        if not running then break end
+        pcall(function()
+            remote:FireServer(unpack(args))
+        end)
+        if DEBUG then
+            print(("[ConsumersRunner] Fired %d/%d for %s"):format(i, BURST_COUNT, consumerInstance.Name))
+        end
+        task.wait(BURST_DELAY)
+    end
+end
+
+-- Processa um novo consumidor (uma vez por instância)
+local function handleConsumer(consumerInstance)
+    if not running or not consumerInstance or processed[consumerInstance] then return end
+    -- aguarda 1 tick para garantir que o Model está completo
+    task.wait(0.05)
+    if not consumerInstance.Parent then return end
+
+    processed[consumerInstance] = true
+    processedCount += 1
+    countLabel.Text = ("Consumers processados: %d"):format(processedCount)
+    lastLabel.Text = ("Último: %s"):format(consumerInstance.Name)
+
+    if DEBUG then print("[ConsumersRunner] Novo consumer:", consumerInstance:GetFullName()) end
+
+    -- dispara em background para não travar
+    task.spawn(function()
+        burstFire(consumerInstance)
+    end)
+
+    -- libera referência quando for removido (boa prática)
+    consumerInstance.AncestryChanged:Connect(function(_, parent)
+        if parent == nil then
+            processed[consumerInstance] = nil
+        end
+    end)
+end
+
+-- Inicial: pega os que já existem
+for _, child in ipairs(consumersFolder:GetChildren()) do
+    handleConsumer(child)
+end
+
+-- Novos spawns
+table.insert(connections, consumersFolder.ChildAdded:Connect(function(child)
+    handleConsumer(child)
+end))
+
+-- Botão fechar
+closeBtn.MouseButton1Click:Connect(function()
+    if not running then return end
+    running = false
+    statusLabel.Text = "Status: parado"
+    for _, conn in ipairs(connections) do
+        if conn and conn.Disconnect then conn:Disconnect() end
+    end
+    connections = {}
+    task.delay(0.05, function()
+        if screenGui then screenGui:Destroy() end
+    end)
+end)
